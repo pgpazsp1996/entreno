@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Entreno</title>
+<meta name="theme-color" content="#121212">
+<meta name="description" content="App personal de ejercicio: misión diaria, temporizador guiado, progreso y exportación de datos.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Entreno">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="main"></main>
+<nav>
+  <button data-v="hoy"><span>◎</span>Hoy</button>
+  <button data-v="semana"><span>▦</span>Semana</button>
+  <button data-v="progreso"><span>↗</span>Progreso</button>
+  <button data-v="biblioteca"><span>☰</span>Biblioteca</button>
+  <button data-v="datos"><span>⇩</span>Datos</button>
+</nav>
+<div id="hoja" class="hoja" hidden></div>
+<div id="player" class="player" hidden></div>
+<div id="tip" class="tip" hidden></div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
