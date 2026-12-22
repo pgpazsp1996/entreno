@@ -4,30 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Entreno</title>
-<meta name="theme-color" content="#121212">
-<meta name="description" content="App personal de ejercicio: misión diaria, temporizador guiado, progreso y exportación de datos.">
+<meta name="description" content="App personal de ejercicio, comida y cuidado: misión del día, temporizador guiado, niveles con examen, progreso y respaldo.">
+<meta name="theme-color" content="#f6f7f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111613" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Entreno">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+<button id="actualizar" class="actualizar" hidden>Hay una versión nueva · Actualizar</button>
 <main id="main"></main>
-<nav>
-  <button data-v="hoy"><span>◎</span>Hoy</button>
-  <button data-v="semana"><span>▦</span>Semana</button>
-  <button data-v="progreso"><span>↗</span>Progreso</button>
-  <button data-v="biblioteca"><span>☰</span>Biblioteca</button>
-  <button data-v="datos"><span>⇩</span>Datos</button>
+<nav aria-label="Secciones">
+  <button data-v="hoy"><span aria-hidden="true">◉</span>Hoy</button>
+  <button data-v="semana"><span aria-hidden="true">▦</span>Semana</button>
+  <button data-v="comida"><span aria-hidden="true">♨</span>Comida</button>
+  <button data-v="progreso"><span aria-hidden="true">↗</span>Progreso</button>
+  <button data-v="biblioteca"><span aria-hidden="true">☰</span>Biblioteca</button>
 </nav>
 <div id="hoja" class="hoja" hidden></div>
 <div id="player" class="player" hidden></div>
-<div id="tip" class="tip" hidden></div>
-<script src="data.js"></script>
-<script src="app.js"></script>
+<div id="aviso" class="aviso" role="status" hidden></div>
+<script src="js/datos.js"></script>
+<script src="data/dibujos.js"></script>
+<script src="js/reglas.js"></script>
+<script src="js/app.js"></script>
 </body>
 </html>
