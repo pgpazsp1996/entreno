@@ -2,7 +2,7 @@
 // Vistas, temporizador y almacenamiento. Las reglas están en reglas.js; los datos, en datos.js.
 const CLAVE = 'entrenoApp.v1';
 const CLAVE_ANTERIOR = 'appEjercicio.v1'; // app anterior: solo se lee para exportar
-const VERSION_APP = '2.1.0';
+const VERSION_APP = '2.1.1';
 
 // ============ Almacén ============
 let S;
@@ -68,6 +68,10 @@ function nivelTxt(ej) {
 }
 function casilla(id, on, texto, extra = '') { return `<button class="chk ${on ? 'on' : ''}" role="checkbox" aria-checked="${!!on}" data-a="habito" data-x="${id}" ${extra}><span class="caja">${on ? '✓' : ''}</span><span>${texto}</span></button>`; }
 function chips(nombre, valores, sel, fmt = v => v) { return `<div class="chips" data-grupo="${nombre}">${valores.map(v => `<button class="chip ${String(v) === String(sel) ? 'on' : ''}" data-a="chip" data-x="${nombre}:${v}">${fmt(v)}</button>`).join('')}</div>`; }
+function escalaEsfuerzo(sel) {
+  return `<div class="esf"><div class="escala"></div><div class="esf-num" data-grupo="esfuerzo">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(v => `<button class="chip ${v === sel ? 'on' : ''}" data-a="chip" data-x="esfuerzo:${v}" aria-label="Esfuerzo ${v}">${v}</button>`).join('')}</div><div class="escala-t"><span>1 casi nada</span><span>5 puedo hablar</span><span>7 me quedan unas 3</span><span>10 ni una más</span></div></div>`;
+}
+function puntos(hechos, cuota) { const n = Math.max(cuota, hechos); return `<div class="puntos" role="img" aria-label="${hechos} de ${cuota} días">${Array.from({ length: n }, (_, i) => `<i class="${i < hechos ? (i < cuota ? 'on' : 'on extra') : ''}"></i>`).join('')}</div>`; }
 function barra(pct, clase = '') { return `<div class="barra ${clase}"><i style="width:${Math.max(0, Math.min(100, pct * 100))}%"></i></div>`; }
 
 // ============ HOY ============
@@ -85,7 +89,7 @@ function vHoy() {
   if (h >= 7 && !validaHoy) html += `<section class="card destacada"><h2>Retomar con un Express</h2><p class="m">15 minutos y listo. El plan vuelve ${h >= 21 ? 'a la dosis de la semana 1' : 'a la semana anterior'} y esta semana la cuota es 3.</p><button class="btn grande" data-a="empezar" data-x="R01:15">▶ Empezar Express</button></section>`;
   else if (sinComida >= 3 && Object.keys(S.habitos).length) html += `<section class="card destacada"><h2>Retomar con el desayuno</h2><p class="m">Marca solo el desayuno de hoy. Lo de los otros días no hace falta.</p></section>`;
   // Semana
-  html += `<section class="card"><div class="fila"><b>${sem.estado === 'cumplida' ? '✓ Semana cumplida' : `Faltan ${faltan} ${faltan === 1 ? 'día' : 'días'} esta semana`}</b><span class="m">${sem.dias} de ${sem.cuota}</span></div>${barra(sem.dias / sem.cuota, sem.estado === 'cumplida' ? 'ok' : '')}
+  html += `<section class="card"><div class="fila"><b>${sem.estado === 'cumplida' ? '✓ Semana cumplida' : `Faltan ${faltan} ${faltan === 1 ? 'día' : 'días'} esta semana`}</b><span class="m">${sem.dias} de ${sem.cuota}</span></div>${puntos(sem.dias, sem.cuota)}
     <p class="m">${sem.estado === 'cumplida' ? 'Todo lo que sumes ahora es extra.' : `Comodín de la semana: disponible. Si al cerrar el domingo te falta 1 día, se usa solo.`}</p></section>`;
   // Hoy toca
   html += tarjetaEntreno(f, plan, hechas, validaHoy);
@@ -174,6 +178,7 @@ const borrador = {};
 function vSemana() {
   const f = hoy(), w = semanaDe(f), lun = lunesDe(f), sem = estadoSemana(S, w, f), d = dosis(S, f);
   const j = jefe(S, f.slice(0, 7));
+  const aerobico = S.sesiones.filter(x => x.fecha >= lun && x.fecha <= sumarDias(lun, 6) && ['caminata', 'natacion', 'jiujitsu'].includes(x.tipo)).reduce((a, x) => a + x.minutos, 0);
   let filas = '';
   for (let i = 0; i < 7; i++) {
     const dia = sumarDias(lun, i), p = planDelDia(S, dia), ss = S.sesiones.filter(s => s.fecha === dia);
@@ -187,11 +192,13 @@ function vSemana() {
   }
   const est = { cumplida: '✓ Cumplida', en_curso: 'En curso', comodin: 'Con comodín', sin_completar: 'Sin completar', futura: '' }[sem.estado];
   return cabecera('Semana', `${f < INICIO ? 'Ensayo' : 'Semana ' + w} · desde el ${fmtFecha(lun)}`) +
-    `<section class="card"><div class="fila"><b>${est}</b><span class="m">${sem.dias} de ${sem.cuota} días</span></div>${barra(sem.dias / sem.cuota, sem.estado === 'cumplida' ? 'ok' : '')}
+    `<section class="card"><div class="fila"><b>${est}</b><span class="m">${sem.dias} de ${sem.cuota} días</span></div>${puntos(sem.dias, sem.cuota)}
      <p class="m">Cuota ${sem.cuota}${sem.cuota === 3 ? (w <= 5 ? ' (bloque 1)' : esSemanaExamen(w) ? ' (semana liviana)' : ' (semana de retorno)') : ''}. Comodín: se usa solo si al cerrar te falta 1 día.${d.liviana ? ' Semana liviana: 2 series y unos 70 % del cardio.' : ''}${esSemanaExamen(w) ? ' Esta semana hay examen de nivel.' : ''}</p></section>
     <section class="card"><ul class="dias">${filas}</ul><p class="m">Toca un día para mover o cambiar su sesión. El plan fijo se edita en Ajustes (arriba a la derecha).</p></section>
     <section class="card"><div class="fila"><b>Jefe del mes</b><span class="m">${j.dias} de ${j.meta} días</span></div>${barra(j.dias / j.meta, j.vencido ? 'ok' : 'naranja')}
      <p class="m">${j.vencido ? '✓ Vencido. Tienes una recompensa disponible.' : 'Días activos en el mes. La barra solo sube.'}</p></section>
+    <section class="card">${titulo('Cardio de la semana', `${aerobico} de 150 min`)}${barra(aerobico / 150, aerobico >= 150 ? 'ok' : 'naranja')}<p class="m">150 min es la guía de la OMS. Tu plan sube poco a poco con la caminata y la natación.</p></section>
+    <details class="card"><summary><b>¿Cómo funciona la semana?</b></summary><p class="m">Cada punto es un día con una sesión válida (fuerza o Express de 10 min o más, caminata o natación de 20 min o más). La meta es 3 días en las semanas 1 a 5, en las de examen y al volver de una pausa; 4 en las demás. Si al cerrar el domingo te falta 1 día, el comodín la da por cumplida. Una semana sin cumplir no te quita nada.</p></details>
     <section class="card"><b>Tipos de día</b><p class="m">N21: entreno a las 21:00 (mié, vie). NTARDE: llegas 22:00 a 22:30, solo Express (lun, mar, jue). M06: 6:00 (sáb, dom).</p></section>`;
 }
 
@@ -479,7 +486,7 @@ function pintarRegistro() {
     ${R.origen === 'toque' ? `<p class="m">Día</p>${chips('fecha', fechas, R.fecha, f => f === hoy() ? 'Hoy' : f === sumarDias(hoy(), -1) ? 'Ayer' : fmtFecha(f))}` : ''}
     <p class="m">Qué hiciste</p>${chips('rutina', opciones, R.rutina_id, v => v === 'JJ' ? 'Jiu-jitsu' : RUTINAS[v].nombre)}
     <p class="m">Minutos</p>${chips('minutos', [...new Set([10, 15, 20, 30, 40, 45, 60, 75, ...(R.minutos ? [R.minutos] : [])])].sort((a, b) => a - b), R.minutos)}
-    <p class="m">Esfuerzo (1 casi nada · 7 quedan unas 3 · 10 ni una más)</p>${chips('esfuerzo', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], R.esfuerzo)}
+    <p class="m"><b>Esfuerzo</b> · fuerza 6 a 7, cardio 4 a 6</p>${escalaEsfuerzo(R.esfuerzo)}
     <p class="m">Dolor</p><div class="dos">${['dolor_rodilla', 'dolor_espalda'].map(k => `<button class="chk ${R[k] ? 'on naranja' : ''}" data-a="regToggle" data-x="${k}"><span class="caja">${R[k] ? '!' : ''}</span><span>${k === 'dolor_rodilla' ? 'Rodilla' : 'Espalda'}</span></button>`).join('')}</div>
     ${fuerzaEjs.length ? `<p class="m">¿Llegaste a 12 repeticiones con esfuerzo 7 o menos? (habilita el examen)</p>${fuerzaEjs.map(e => `<button class="chk ${R['l12_' + e] ? 'on' : ''}" data-a="regToggle" data-x="l12_${e}"><span class="caja">${R['l12_' + e] ? '✓' : ''}</span><span>${esc(EJ[e].nombre)}${R.dolorEj.includes(e) ? ' <span class="naranja-t">(dolor)</span>' : ''}</span></button>`).join('')}` : ''}
     <details><summary>Nota (opcional)</summary><textarea id="regNota" placeholder="Cómo te sentiste">${esc(R.nota)}</textarea></details>
@@ -555,7 +562,7 @@ function pintarPaso() {
     cuerpo = `<p class="pl-tipo">${esc(p.bloque || '')}${p.series ? ` · serie ${p.serie} de ${p.series}` : ''}${p.nota ? ' · ' + p.nota : ''}</p>
       <h2>${esc(e.nombre)}</h2>${e.patron ? `<p class="m">${esc(nivelTxt(p.ej))}</p>` : ''}
       <div class="fig pl-fig">${dibujo(p.ej, e.patron && nivelDe(S, e.patron))}</div>
-      ${p.reps ? `<div class="pl-num">${p.reps}</div><p class="pl-uni">repeticiones${e.porLado ? ' por lado' : ''} · esfuerzo 6 a 7</p>` : `<div id="pl-num" class="pl-num">${mmss(P.rest)}</div><p class="pl-uni">${e.porLado && p.seg <= 60 ? 'cambia de lado a la mitad' : e.medida === 'minutos' ? 'esfuerzo 4 a 6, puedes hablar' : 'segundos'}</p>`}
+      ${p.reps ? `<div class="pl-num">${p.reps}</div><p class="pl-uni">repeticiones${e.porLado ? ' por lado' : ''} · esfuerzo 6 a 7</p><div class="escala mini"><span style="left:50%;width:20%"></span></div>` : `<div id="pl-num" class="pl-num">${mmss(P.rest)}</div><p class="pl-uni">${e.porLado && p.seg <= 60 ? 'cambia de lado a la mitad' : e.medida === 'minutos' ? 'esfuerzo 4 a 6, puedes hablar' : 'segundos'}</p>`}
       <p class="pl-ojo"><b>Ojo:</b> ${esc(e.error.charAt(0).toLowerCase() + e.error.slice(1))}.</p>
       <details class="pl-como"><summary>Cómo hacerlo</summary>${e.pasos ? `<ol class="pasos">${e.pasos.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : `<p>${esc(e.como)}</p>`}<p class="m"><b>Más fácil:</b> ${esc(e.facil)}. <b>Más difícil:</b> ${esc(e.dificil)}.</p>${e.ojo ? `<p class="m">${esc(e.ojo)}</p>` : ''}</details>
       <button class="btn grande" data-p="sig">${p.reps ? '✓ Hecho' : 'Siguiente'}</button>
