@@ -2,7 +2,7 @@
 // Vistas, temporizador y almacenamiento. Las reglas están en reglas.js; los datos, en datos.js.
 const CLAVE = 'entrenoApp.v1';
 const CLAVE_ANTERIOR = 'appEjercicio.v1'; // app anterior: solo se lee para exportar
-const VERSION_APP = '2.0.0';
+const VERSION_APP = '2.1.0';
 
 // ============ Almacén ============
 let S;
@@ -13,6 +13,14 @@ function cargar() {
   for (const k of Object.keys(base)) if (S[k] === undefined) S[k] = base[k];
   for (const k of Object.keys(base.config)) if (S.config[k] === undefined) S.config[k] = base.config[k];
   for (const k of Object.keys(base.juego)) if (S.juego[k] === undefined) S.juego[k] = base.juego[k];
+  // Respaldo de "Mi entreno v2.1": el plan viene como { 1: { rutina, hora, minutos } } en vez de { dias: { 1: { rutina_id } } }.
+  if (S.config.plan && !S.config.plan.dias) {
+    const dias = {};
+    for (let d = 1; d <= 7; d++) { const x = S.config.plan[d]; dias[d] = x && x.rutina ? { rutina_id: x.rutina, hora: String(x.hora || '').padStart(5, '0'), opcional: !!x.opcional, minutos_por_semana: d >= 6 ? x.minutos : undefined } : JSON.parse(JSON.stringify(PLAN_DEFECTO[d])); }
+    S.config.plan = { dias };
+  }
+  if (!S.config.metas) S.config.metas = base.config.metas;
+  for (const s of S.sesiones) if (!s.nombre && RUTINAS[s.rutina_id]) s.nombre = RUTINAS[s.rutina_id].nombre;
 }
 function guardar() { try { localStorage.setItem(CLAVE, JSON.stringify(S)); } catch (e) { aviso('No se pudo guardar: ' + e.message); } }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -32,12 +40,14 @@ function render() {
   const m = $('#main');
   m.innerHTML = ({ hoy: vHoy, semana: vSemana, comida: vComida, progreso: vProgreso, biblioteca: vBiblioteca, ajustes: vAjustes })[vista]();
   enlazar(m);
+  const cs = $('#calscroll'); if (cs) { const h = cs.querySelector('i.hoy'); cs.scrollLeft = h ? Math.max(0, h.offsetLeft - cs.clientWidth / 2) : 0; }
 }
 function enlazar(root) {
   root.querySelectorAll('[data-a]').forEach(el => el.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); ACC[el.dataset.a](el.dataset.x, el); }));
 }
-function cabecera(titulo, subtitulo) {
-  return `<header class="top"><div><p class="m">${subtitulo || ''}</p><h1>${titulo}</h1></div><button class="ico" data-a="ir" data-x="ajustes" aria-label="Ajustes">⚙</button></header>`;
+const ICO_AJUSTES = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg>';
+function cabecera(titulo, sobre, bajada) {
+  return `<header class="top"><div><p class="mono">${sobre || ''}</p><h1>${titulo}</h1>${bajada ? `<p class="m">${bajada}</p>` : ''}</div><button class="ico" data-a="ir" data-x="ajustes" aria-label="Ajustes">${ICO_AJUSTES}</button></header>`;
 }
 function tabs(grupo, lista) {
   return `<div class="tabs" role="tablist">${lista.map(([k, n]) => `<button role="tab" aria-selected="${sub[grupo] === k}" data-a="tab" data-x="${grupo}:${k}">${n}</button>`).join('')}</div>`;
@@ -125,7 +135,7 @@ function tarjetaAhoraToca(f, toma) {
   let plato = m[toma], cuerpo;
   if (toma === 't2' && !plato) cuerpo = `<p><b>Almuerzo de la empresa</b></p><p class="m">${esc(REGLA_EMPRESA[1])} ${esc(REGLA_EMPRESA[2])}</p>`;
   else if (plato === 'libre') cuerpo = `<p><b>Almuerzo libre</b></p><p class="m">Idea: ${esc(PLATOS[m.idea].nombre)}. Proteína primero.</p>`;
-  else { const p = PLATOS[plato]; cuerpo = `<p><b>${plato} · ${esc(p.nombre)}</b> <span class="m">≈ ${num(p.p, 0)} g</span></p><p class="m">${esc(p.ing)}${m.envase && toma === 't3' ? ' · En envase, a temperatura ambiente.' : ''}</p>`; }
+  else { const p = PLATOS[plato]; cuerpo = `<p><b>${plato} · ${esc(p.nombre)}</b> <span class="etq gr prot" title="Proteína aproximada, por verificar">≈ ${num(p.p, 0)} g proteína</span></p><p class="m">${esc(p.ing)}${m.envase && toma === 't3' ? ' · En envase, a temperatura ambiente.' : ''}</p>`; }
   if (toma === 't4') cuerpo += `<p class="m">Después de entrenar o al llegar, 30 a 90 min antes de dormir.</p>`;
   return `<section class="card"><p class="m">Ahora toca · ${nombre} · meta ${meta} g</p>${cuerpo}${casilla(toma, h[toma], 'Hecho, con proteína')}</section>`;
 }
@@ -179,7 +189,7 @@ function vSemana() {
   return cabecera('Semana', `${f < INICIO ? 'Ensayo' : 'Semana ' + w} · desde el ${fmtFecha(lun)}`) +
     `<section class="card"><div class="fila"><b>${est}</b><span class="m">${sem.dias} de ${sem.cuota} días</span></div>${barra(sem.dias / sem.cuota, sem.estado === 'cumplida' ? 'ok' : '')}
      <p class="m">Cuota ${sem.cuota}${sem.cuota === 3 ? (w <= 5 ? ' (bloque 1)' : esSemanaExamen(w) ? ' (semana liviana)' : ' (semana de retorno)') : ''}. Comodín: se usa solo si al cerrar te falta 1 día.${d.liviana ? ' Semana liviana: 2 series y unos 70 % del cardio.' : ''}${esSemanaExamen(w) ? ' Esta semana hay examen de nivel.' : ''}</p></section>
-    <section class="card"><ul class="dias">${filas}</ul><p class="m">Toca un día para mover o cambiar su sesión. El plan fijo se edita en ⚙.</p></section>
+    <section class="card"><ul class="dias">${filas}</ul><p class="m">Toca un día para mover o cambiar su sesión. El plan fijo se edita en Ajustes (arriba a la derecha).</p></section>
     <section class="card"><div class="fila"><b>Jefe del mes</b><span class="m">${j.dias} de ${j.meta} días</span></div>${barra(j.dias / j.meta, j.vencido ? 'ok' : 'naranja')}
      <p class="m">${j.vencido ? '✓ Vencido. Tienes una recompensa disponible.' : 'Días activos en el mes. La barra solo sube.'}</p></section>
     <section class="card"><b>Tipos de día</b><p class="m">N21: entreno a las 21:00 (mié, vie). NTARDE: llegas 22:00 a 22:30, solo Express (lun, mar, jue). M06: 6:00 (sáb, dom).</p></section>`;
@@ -193,7 +203,7 @@ function vComida() {
   const platoHtml = (id, toma, m) => {
     if (id === null) return `<b>Empresa</b><p class="m">Reglas del almuerzo de la empresa</p>`;
     if (id === 'libre') return `<b>Libre</b><p class="m">Idea: ${m.idea} ${esc(PLATOS[m.idea].nombre)}</p>`;
-    const p = PLATOS[id]; return `<b>${id} · ${esc(p.nombre)}</b> <span class="m">≈ ${num(p.p, 0)} g</span><p class="m">${esc(p.ing)}</p>${p.nota ? `<p class="m">${esc(p.nota)}</p>` : ''}`;
+    const p = PLATOS[id]; return `<b>${id} · ${esc(p.nombre)}</b> <span class="etq gr prot" title="Proteína aproximada, por verificar">≈ ${num(p.p, 0)} g proteína</span><p class="m">${esc(p.ing)}</p>${p.nota ? `<p class="m">${esc(p.nota)}</p>` : ''}`;
   };
   if (sub.comida === 'hoy') {
     const m = menuDelDia(S, f), h = habito(S, f);
@@ -201,7 +211,7 @@ function vComida() {
     <section class="card"><b>Media mañana (opcional)</b><p class="m">Fruta más 1 huevo sancochado, un yogur o un puñado de maní.</p></section>
     <section class="card"><b>Si el día salió torcido</b>${RESCATE.map(([t, d]) => `<p><b>${t}.</b> <span class="m">${d}</span></p>`).join('')}</section>`;
   } else if (sub.comida === 'semana') {
-    html += `<section class="card"><table class="tabla"><thead><tr><th>Día</th><th>Desayuno</th><th>Almuerzo</th><th>Cena</th><th>Noche</th></tr></thead><tbody>${[1, 2, 3, 4, 5, 6, 7].map(d => { const m = MENU_BASE[d]; const t2 = m.t2 === null ? 'Empresa' : m.t2 === 'libre' ? 'Libre' : m.t2 + (m.t2DesdeSemana ? '*' : ''); return `<tr><td>${DIAS[d].slice(0, 3)}</td><td>${m.t1}</td><td>${t2}</td><td>${m.t3}${m.envase ? ' 🥡' : ''}</td><td>${m.t4}</td></tr>`; }).join('')}</tbody></table>
+    html += `<section class="card"><div class="tabla-scroll"><table class="tabla"><thead><tr><th>Día</th><th>Desayuno</th><th>Almuerzo</th><th>Cena</th><th>Noche</th></tr></thead><tbody>${[1, 2, 3, 4, 5, 6, 7].map(d => { const m = MENU_BASE[d]; const t2 = m.t2 === null ? 'Empresa' : m.t2 === 'libre' ? 'Libre' : m.t2 + (m.t2DesdeSemana ? '*' : ''); return `<tr><td>${DIAS[d].slice(0, 3)}</td><td>${m.t1}</td><td>${t2}</td><td>${m.t3}${m.envase ? ' 🥡' : ''}</td><td>${m.t4}</td></tr>`; }).join('')}</tbody></table></div>
       <p class="m">* El martes es almuerzo propio desde la semana 5; antes, empresa. 🥡 = en envase. El menú se cambia cada 4 semanas, no cada día.</p></section>
       <section class="card"><b>Platos</b>${Object.entries(PLATOS).map(([id, p]) => `<p><b>${id}</b> ${esc(p.nombre)} <span class="m">≈ ${num(p.p, 0)} g · ${nombreToma[p.toma]}</span></p>`).join('')}
       <p class="m">La proteína de los platos sale de tablas de composición con valores aún por verificar. Si una etiqueta dice otra cosa, manda la etiqueta.</p></section>`;
@@ -224,104 +234,169 @@ function vComida() {
 // ============ PROGRESO ============
 function vProgreso() {
   const f = hoy();
-  let html = cabecera('Progreso', '') + tabs('progreso', [['resumen', 'Resumen'], ['constancia', 'Constancia'], ['niveles', 'Niveles'], ['cuerpo', 'Cuerpo'], ['logros', 'Logros']]);
-  return html + ({ resumen: pResumen, constancia: pConstancia, niveles: pNiveles, cuerpo: pCuerpo, logros: pLogros })[sub.progreso](f);
+  let html = cabecera('Cómo vas', 'Progreso', 'Solo suma: nada se pierde si fallas una semana.') + tabs('progreso', [['resumen', 'Resumen'], ['cuerpo', 'Cuerpo'], ['niveles', 'Niveles'], ['premios', 'Premios']]);
+  return html + ({ resumen: pResumen, cuerpo: pCuerpo, niveles: pNiveles, premios: pPremios })[sub.progreso](f);
 }
+const MESES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const cortaF = f => `${+f.slice(8)} ${MESES_C[+f.slice(5, 7) - 1]}`;
+const COLOR_TIPO = { fuerza: 'fz', express: 'ex', movilidad: 'mv', caminata: 'cd', natacion: 'cd', jiujitsu: 'cd' };
+function titulo(t, d) { return `<div class="titulo fila"><h2>${t}</h2>${d != null ? `<span class="mono">${d}</span>` : ''}</div>`; }
+function etiqueta(c, t) { return `<span class="etq ${c}">${t}</span>`; }
+function cifras(items, dos) { return `<div class="cifras${dos ? ' dosx' : ''}">${items.map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join('')}</div>`; }
+function metaFila(accion, texto, pasos) { return `<div class="metafila"><div><small>Meta</small><b>${texto}</b></div>${pasos.map(([d, t]) => `<button class="btn sec" data-a="${accion}" data-x="${d}" aria-label="${t} a la meta">${t}</button>`).join('')}</div>`; }
+
 function pResumen(f) {
-  const xp = xpDetalle(S, f), nv = nivelJugador(xp.total), anio = f < '2027-01-01' ? '2027' : f.slice(0, 4);
-  const dias = diasAnio(S, anio), meta = S.config.metas.dias, med = meditacionesAnio(S, anio);
-  const cumplidas = semanas(S, f).filter(e => e.w >= 1 && cuentaCumplida(e)).length;
-  const transcurrido = Math.max(0, Math.min(1, (difDias(anio + '-01-01', f) + 1) / 365));
-  return `<section class="card"><div class="fila"><h2>Nivel ${nv}</h2><span class="m">${xp.total} XP</span></div>${barra((xp.total % JUEGO.xpPorNivel) / JUEGO.xpPorNivel)}<p class="m">${JUEGO.xpPorNivel - xp.total % JUEGO.xpPorNivel} XP para el nivel ${nv + 1}. Ejercicio ${xp.sesiones + xp.semanas} · cuidado ${xp.cuidado} · medidas ${xp.medidas} · exámenes ${xp.examenes}.</p></section>
-  <div class="tiles"><div class="tile"><b>${cumplidas}</b><span>semanas cumplidas</span></div><div class="tile"><b>${dias}<small>/${meta}</small></b><span>días ${anio}</span></div>
-  <div class="tile"><b>${med}<small>/52</small></b><span>meditaciones</span></div><div class="tile"><b>${Math.round(dias / Math.max(1, meta) * 100)} %</b><span>de la meta de días</span></div></div>
-  <section class="card"><div class="fila"><b>Meta de días ${anio}</b><span class="stepper peq"><button class="btn sec peq" data-a="metaDias" data-x="-5">−</button> ${meta} <button class="btn sec peq" data-a="metaDias" data-x="5">+</button></span></div>
-   <p class="m">Para ir al día llevarías unos ${Math.round(meta * transcurrido)}. Llevas ${dias}.</p></section>
-  <section class="card"><b>Calendario ${anio}</b>${calendario(anio)}<div class="leyenda"><span><i class="verde"></i>Fuerza</span><span><i class="naranja"></i>Caminata y natación</span><span><i class="morado"></i>Movilidad</span></div></section>`;
-}
-function calendario(anio) {
-  const porDia = {};
-  for (const s of S.sesiones) if (s.fecha.startsWith(anio) && (!porDia[s.fecha] || s.minutos > porDia[s.fecha].minutos)) porDia[s.fecha] = s;
-  let html = '<div class="cal">';
-  for (let m = 0; m < 12; m++) {
-    const ini = `${anio}-${String(m + 1).padStart(2, '0')}-01`; const off = diaSemana(ini) - 1;
-    const n = new Date(+anio, m + 1, 0).getDate();
-    html += `<div class="mes"><b>${['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'][m]}</b><div class="cg">${'<i></i>'.repeat(off)}${Array.from({ length: n }, (_, i) => { const f = `${ini.slice(0, 8)}${String(i + 1).padStart(2, '0')}`; const s = porDia[f]; return `<i class="${s ? TIPOS[s.tipo].color + (esValida(s) ? '' : ' tenue') : ''}" title="${f}${s ? ': ' + esc(s.nombre) + ' ' + s.minutos + ' min' : ''}"></i>`; }).join('')}</div></div>`;
+  const xp = xpDetalle(S, f), nv = nivelJugador(xp.total), resto = xp.total % JUEGO.xpPorNivel;
+  const ss = semanas(S, f).filter(e => e.w >= 1), cumplidas = ss.filter(cuentaCumplida).length;
+  let o = `<section class="card">${titulo(`Puntos · nivel ${nv}`, `${resto} de ${JUEGO.xpPorNivel} XP`)}${barra(resto / JUEGO.xpPorNivel, 'ok')}
+    <p class="m">Ganas XP al entrenar, comer bien, dormir y cumplir la semana. Es aparte de los niveles de cada ejercicio. Llevas ${xp.total} XP: ejercicio ${xp.sesiones + xp.semanas}, cuidado ${xp.cuidado}, medidas ${xp.medidas}, exámenes ${xp.examenes}.</p></section>`;
+  o += tarjetaTemporada(f) + calendarioAnual(f);
+  o += cifras([[cumplidas, 'semanas cumplidas'], [`${meditacionesAnio(S, f < '2027-01-01' ? '2027' : f.slice(0, 4))}`, 'de 52 meditaciones']]);
+  // Constancia y minutos: últimas 13 semanas
+  const ult = ss.slice(-13);
+  if (ult.length) {
+    o += `<section class="card">${titulo('Constancia', 'días por semana')}<div class="cols">${ult.map(e => `<div title="Semana ${e.w}: ${e.dias} de ${e.cuota}"><div class="col"><i class="${cuentaCumplida(e) ? 'fz' : e.estado === 'en_curso' ? 'na' : 'gr'}" style="height:${Math.min(7, e.dias) / 7 * 100}%"></i><u style="bottom:${e.cuota / 7 * 100}%"></u></div><small>${e.w}${e.estado === 'comodin' ? '•' : ''}</small></div>`).join('')}</div>
+      <p class="m">La raya es la meta de la semana. Verde: cumplida (• con comodín). Naranja: en curso.</p></section>`;
+    const datos = ult.map(e => { const l = lunesDeSemana(e.w), r = { fz: 0, cd: 0, mv: 0 }; for (const s of S.sesiones) if (s.fecha >= l && s.fecha <= sumarDias(l, 6)) r[{ ex: 'fz' }[COLOR_TIPO[s.tipo]] || COLOR_TIPO[s.tipo] || 'fz'] += s.minutos; return r; });
+    const tope = Math.max(60, ...datos.map(d => d.fz + d.cd + d.mv)), aer = datos[datos.length - 1].cd;
+    o += `<section class="card">${titulo('Minutos por tipo', 'por semana')}<div class="cols">${datos.map((d, i) => `<div title="${d.fz + d.cd + d.mv} min"><div class="col pila">${['fz', 'cd', 'mv'].map(k => d[k] ? `<i class="${k}" style="height:${d[k] / tope * 100}%"></i>` : '').join('')}</div><small>${ult[i].w}</small></div>`).join('')}</div>
+      <div class="leyenda">${etiqueta('fz', 'Fuerza y Express')}${etiqueta('cd', 'Caminata y natación')}${etiqueta('mv', 'Movilidad')}</div>
+      <p class="m">Aeróbico esta semana: ${aer} min.${aer < 150 ? ' La OMS sugiere 150; con este plan es normal llegar de a poco.' : ' Cumples los 150 de la OMS.'}</p></section>`;
   }
-  return html + '</div>';
+  return o;
 }
-function pConstancia(f) {
-  const t = temporada(S, f);
-  const barras = t.semanas.map(e => { const pct = e.dias ? e.dias / 7 : 0; const cl = { cumplida: 'verde', comodin: 'verde con-punto', sin_completar: 'gris', en_curso: 'naranja', futura: 'vacia' }[e.estado]; return `<div class="col" title="Semana ${e.w}: ${e.dias ?? 0} días"><div class="cuerpo"><i class="${cl}" style="height:${pct * 100}%"></i><s style="bottom:${(e.cuota || 4) / 7 * 100}%"></s></div><small>${e.w}</small></div>`; }).join('');
-  // minutos por tipo, últimas 8 semanas
-  const lun = lunesDe(f); const filas = [];
-  for (let i = 7; i >= 0; i--) { const l = sumarDias(lun, -7 * i); const m = { verde: 0, naranja: 0, morado: 0 }; for (const s of S.sesiones) if (s.fecha >= l && s.fecha <= sumarDias(l, 6)) m[TIPOS[s.tipo].color] += s.minutos; filas.push([l, m]); }
-  const max = Math.max(150, ...filas.map(([, m]) => m.verde + m.naranja + m.morado));
-  const aer = filas[filas.length - 1][1].naranja;
-  return `<section class="card"><div class="fila"><h2>Temporada 1</h2><span class="m">${t.cumplidas} de 13 (meta 10)</span></div>
-   <div class="constancia">${barras}</div><div class="leyenda"><span><i class="verde"></i>Cumplida</span><span><i class="verde con-punto"></i>Con comodín</span><span><i class="gris"></i>Sin completar</span><span><i class="linea"></i>Cuota</span></div></section>
-  <section class="card"><h2>Minutos por semana</h2>${filas.map(([l, m]) => { const tot = m.verde + m.naranja + m.morado; return `<div class="apilada"><span>${aFecha(l).getDate()}/${aFecha(l).getMonth() + 1}</span><div>${['verde', 'naranja', 'morado'].map(c => m[c] ? `<i class="${c}" style="width:${m[c] / max * 100}%" title="${m[c]} min"></i>` : '').join('')}</div><b>${tot}</b></div>`; }).join('')}
-   <div class="leyenda"><span><i class="verde"></i>Fuerza y Express</span><span><i class="naranja"></i>Caminata y natación</span><span><i class="morado"></i>Movilidad</span></div>
-   <p class="m">Aeróbico esta semana: ${aer} min.${aer < 150 ? ' Falta aeróbico para los 150 de la OMS; con este plan es normal en las primeras semanas.' : ''}</p></section>`;
+function tarjetaTemporada(f) {
+  if (f < INICIO) return '';
+  const t = temporada(S, f), w = semanaDe(f);
+  if (w > 17) return '';
+  return `<section class="card">${titulo(w > 13 ? 'Cierre de la temporada 1' : 'Temporada 1', `${t.cumplidas} de 13 semanas`)}<div class="escalones">${t.semanas.map(e => `<i class="${cuentaCumplida(e) ? 'on' : e.w === w ? 'ya' : ''}" title="Semana ${e.w}"></i>`).join('')}</div>
+    <p class="m">${t.completada ? 'Temporada completada. ' : ''}Con 10 semanas cumplidas de 13 ganas un equipo. Termina el ${fmtFecha(sumarDias(INICIO, 90))}.</p>
+    ${w >= 13 && !S.juego.cierre ? '<button class="btn ancho naranja" data-a="cierre">Cerrar la temporada</button>' : ''}</section>`;
 }
-function pNiveles(f) {
-  const w = semanaDe(f);
-  const prox = w < 5 ? 5 : (esSemanaExamen(w) ? w : Math.ceil(w / 5) * 5);
-  return `<section class="card"><p class="m">${esSemanaExamen(w) ? `Esta semana (${w}) hay examen de nivel.` : `Próximo examen: semana ${prox} (${fmtFecha(lunesDeSemana(prox))}).`} Nada sube solo: se sube aprobando el examen.</p>
-    ${esSemanaExamen(w) ? '<button class="btn ancho naranja" data-a="examen">Hacer el examen</button>' : ''}</section>` +
-    Object.entries(PATRONES).map(([k, P]) => {
-      const n = nivelDe(S, k), ult = S.examenes.filter(e => e.patron === k).pop();
-      const res = ult ? { sube: 'Subió', casi: 'Casi', se_queda: 'Se quedó' }[ult.resultado] : '';
-      return `<section class="card patron" data-a="verEj" data-x="${P.ej}"><div class="fila"><b>${P.nombre}</b><span class="tag">Nivel ${n} de ${P.niveles.length}</span></div>
-        <div class="peldanos">${P.niveles.map((_, i) => `<i class="${i + 1 < n ? 'verde' : i + 1 === n ? 'naranja' : 'vacio'}"></i>`).join('')}</div>
-        <p class="m">${esc(P.niveles[n - 1][0])}${ult ? ` · último examen ${fmtFecha(ult.fecha)}: ${res}` : ''}${P.sinExamen ? ' · examen pendiente de definir' : ''}</p></section>`;
-    }).join('');
+function calendarioAnual(f) {
+  const anio = f < '2027-01-01' ? '2027' : f.slice(0, 4), meta = S.config.metas.dias, dias = diasAnio(S, anio);
+  const porDia = {}; let minutos = 0;
+  for (const s of S.sesiones) if (s.fecha.startsWith(anio) && s.fecha <= f && esValida(s)) { minutos += s.minutos; if (!porDia[s.fecha] || s.minutos > porDia[s.fecha].minutos) porDia[s.fecha] = s; }
+  const ini = anio === INICIO.slice(0, 4) ? INICIO : anio + '-01-01', fin = anio + '-12-31';
+  const esperados = f < ini ? 0 : Math.round(meta * Math.min(1, (difDias(ini, f) + 1) / (difDias(ini, fin) + 1)));
+  const dif = dias - esperados;
+  // Racha de semanas cumplidas seguidas
+  const ss = semanas(S, f).filter(e => e.w >= 1 && e.estado !== 'en_curso'); let racha = 0, mejor = 0, r = 0;
+  for (const e of ss) { r = cuentaCumplida(e) ? r + 1 : 0; mejor = Math.max(mejor, r); } racha = r;
+  const primero = lunesDe(anio + '-01-01'), nSem = Math.floor(difDias(primero, fin) / 7) + 1;
+  let meses = '', celdas = '';
+  for (let w = 0; w < nSem; w++) {
+    const lun = sumarDias(primero, w * 7), dom = sumarDias(lun, 6);
+    meses += `<span>${dom.startsWith(anio) && +dom.slice(8) <= 7 ? MESES_C[+dom.slice(5, 7) - 1] : ''}</span>`;
+    for (let d = 0; d < 7; d++) {
+      const x = sumarDias(lun, d);
+      if (!x.startsWith(anio)) { celdas += '<i class="no"></i>'; continue; }
+      const s = porDia[x], txt = `${fmtFecha(x)}: ${s ? `${esc(s.nombre || TIPOS[s.tipo].nombre)}, ${s.minutos} min` : x > f ? 'aún no llega' : 'sin sesión'}`;
+      celdas += `<i class="${s ? 'si ' + COLOR_TIPO[s.tipo] : x > f || x < ini ? 'fut' : ''}${x === f ? ' hoy' : ''}" data-t="${txt}"></i>`;
+    }
+  }
+  return `<section class="card">${titulo(`Ejercicio ${anio}`, `${dias} de ${meta} días`)}${barra(dias / meta, 'ok')}
+    <div class="cal"><div class="cal-dias"><span></span><span>Lun</span><span></span><span>Mié</span><span></span><span>Vie</span><span></span><span>Dom</span></div>
+    <div class="cal-scroll" id="calscroll"><div class="cal-meses">${meses}</div><div class="cal-red" id="calred">${celdas}</div></div></div>
+    <p class="m" id="celda" aria-live="polite">${f < INICIO ? 'Empieza a contar el lunes 4 de enero.' : 'Toca un cuadro para ver ese día.'}</p>
+    <div class="leyenda">${etiqueta('fz', 'Fuerza')}${etiqueta('ex', 'Express')}${etiqueta('cd', 'Caminata y natación')}${etiqueta('mv', 'Movilidad')}</div>
+    ${metaFila('metaDias', `${meta} días en ${anio}`, [[-5, '−5'], [5, '+5']])}</section>
+  ${cifras([[`${Math.round(dias / Math.max(1, meta) * 100)} %`, 'de la meta anual'], [dif >= 0 ? `+${dif}` : `${-dif}`, `${dif >= 0 ? 'días sobre el ritmo' : 'días para ir a ritmo'} (${esperados} a hoy)`],
+    [`${Math.floor(minutos / 60)} h ${minutos % 60} min`, 'tiempo invertido'], [racha, `semanas seguidas · mejor: ${mejor}`]], true)}`;
 }
-function graficoPeso(lista, campo, metaVal, unidad) {
-  if (lista.length < 2) return `<p class="m">Con 2 registros verás la línea.</p>`;
-  const W = 340, H = 150, pl = 34, pb = 18, pt = 8;
-  const vals = lista.map(m => m[campo]);
-  const lo = Math.min(...vals, metaVal ?? Infinity) - 0.5, hi = Math.max(...vals) + 0.5;
-  const t0 = aFecha(lista[0].fecha).getTime(), t1 = Math.max(aFecha(lista[lista.length - 1].fecha).getTime(), t0 + 864e5);
-  const X = f => pl + (W - pl - 8) * (aFecha(f).getTime() - t0) / (t1 - t0), Y = v => pt + (H - pt - pb) * (hi - v) / (hi - lo);
-  const mm = lista.map((m, i) => { const v = lista.filter(x => x.fecha <= m.fecha && difDias(x.fecha, m.fecha) < 28).map(x => x[campo]); return v.reduce((a, b) => a + b) / v.length; });
-  let s = `<svg viewBox="0 0 ${W} ${H}" class="graf" role="img" aria-label="${campo}">`;
-  for (const v of [hi - 0.5, lo + 0.5]) s += `<line x1="${pl}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${pl - 4}" y="${Y(v) + 3}" text-anchor="end">${num(v)}</text>`;
-  if (metaVal != null) s += `<line x1="${pl}" x2="${W}" y1="${Y(metaVal)}" y2="${Y(metaVal)}" class="meta"/><text x="${W - 2}" y="${Y(metaVal) - 4}" text-anchor="end">Meta ${num(metaVal)}</text>`;
-  s += `<polyline points="${lista.map((m, i) => `${X(m.fecha)},${Y(mm[i])}`).join(' ')}" class="linea"/>`;
-  s += lista.map(m => `<circle cx="${X(m.fecha)}" cy="${Y(m[campo])}" r="3.5" class="pto"><title>${m.fecha}: ${num(m[campo])} ${unidad}</title></circle>`).join('');
-  return s + `</svg><div class="leyenda"><span><i class="pto"></i>Registro</span><span><i class="verde" style="height:3px"></i>Media de 4 semanas</span>${metaVal != null ? '<span><i class="linea"></i>Meta</span>' : ''}</div>`;
+function graficoLinea(lista, campo, metaVal, u) {
+  if (!lista.length) return '<p class="m">Sin registros todavía. El primero marca tu punto de partida.</p>';
+  const pts = lista.map(m => ({ f: m.fecha, v: m[campo] }));
+  const v = pts.map(p => p.v).concat(metaVal ?? []), lo = Math.min(...v), hi = Math.max(...v), mg = Math.max(0.5, (hi - lo) * 0.12), min = lo - mg, max = hi + mg;
+  const f0 = pts[0].f, largo = Math.max(28, difDias(f0, pts[pts.length - 1].f));
+  const x = f => 34 + difDias(f0, f) / largo * 276, y = k => 14 + (max - k) / (max - min) * 104;
+  const media = pts.map(p => { const l = pts.filter(q => { const d = difDias(q.f, p.f); return d >= 0 && d < 28; }); return `${x(p.f).toFixed(1)},${y(l.reduce((a, q) => a + q.v, 0) / l.length).toFixed(1)}`; });
+  return `<svg class="graf" viewBox="0 0 320 140" role="img" aria-label="De ${num(pts[0].v)} a ${num(pts[pts.length - 1].v)} ${u}">
+    ${[hi, lo].filter((k, i, a) => !i || a[0] !== k).map(k => `<text x="0" y="${y(k) + 4}">${num(k)}</text>`).join('')}
+    ${metaVal != null ? `<line class="meta" x1="34" x2="314" y1="${y(metaVal)}" y2="${y(metaVal)}"/><text class="tm" x="314" y="${y(metaVal) - 5}" text-anchor="end">meta</text>` : ''}
+    <polyline class="linea" points="${media.join(' ')}"/>${pts.map(p => `<circle class="pto" cx="${x(p.f).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="3.5"><title>${fmtFecha(p.f)}: ${num(p.v)} ${u}</title></circle>`).join('')}
+    <text x="34" y="136">${cortaF(f0)}</text>${pts.length > 1 ? `<text x="314" y="136" text-anchor="end">${cortaF(pts[pts.length - 1].f)}</text>` : ''}</svg>`;
 }
 function pCuerpo(f) {
+  const bloque = (tipo, nombre, u, lista, campo, metaVal, accion, pasos, nota, ayuda) => {
+    const t = tendencia(lista, campo, f), ult = lista.length ? lista[lista.length - 1][campo] : null;
+    const falta = metaVal != null && ult != null ? Math.round((ult - metaVal) * 10) / 10 : null;
+    const tend = t == null ? (lista.length ? 'Tendencia: se ve desde las 4 semanas de registros' : '') : t === 0 ? 'Igual que hace 4 semanas' : `${t > 0 ? '+' : '−'}${num(Math.abs(t))} ${u} en 4 semanas`;
+    borrador[tipo] = borrador[tipo] ?? (ult ?? (tipo === 'peso' ? 81 : 90));
+    const paso = tipo === 'peso' ? 0.1 : 0.5;
+    return `<section class="card">${titulo(nombre, ult != null ? `${num(ult)} ${u}` : '—')}${graficoLinea(lista, campo, metaVal, u)}
+      <div class="registro"><p class="m">${ayuda}</p><div class="stepper"><button class="btn sec" data-a="paso" data-x="${tipo}:-${paso * 5}">−${num(paso * 5)}</button><button class="btn sec" data-a="paso" data-x="${tipo}:-${paso}">−</button><output id="out-${tipo}">${num(borrador[tipo])} ${u}</output><button class="btn sec" data-a="paso" data-x="${tipo}:${paso}">+</button><button class="btn sec" data-a="paso" data-x="${tipo}:${paso * 5}">+${num(paso * 5)}</button></div>
+      <button class="btn ancho" data-a="guardarMedida" data-x="${tipo}">Registrar ${nombre.toLowerCase()}</button></div>
+      ${metaFila(accion, metaVal == null ? 'sin definir' : `${num(metaVal)} ${u}`, pasos)}
+      ${falta == null ? '' : `<p>${falta > 0 ? `Faltan <b>${num(falta)} ${u}</b>` : '<b>Meta alcanzada</b>'}</p>`}<p class="m">${tend ? tend + '. ' : ''}${nota}</p>
+      ${lista.length ? `<details><summary>Últimos registros</summary>${[...lista].reverse().slice(0, 8).map(m => `<div class="fila reg"><span>${fmtFecha(m.fecha)} · <b>${num(m[campo])} ${u}</b></span><button class="btn peq peligro" data-a="borrarMedida" data-x="${m.fecha}:${campo}">Borrar</button></div>`).join('')}</details>` : ''}</section>`;
+  };
   const p = pesosOrdenados(S), c = cinturasOrdenadas(S);
   const metaP = S.config.metas.peso ?? (p.length ? Math.round((p[0].peso_kg - 5) * 10) / 10 : null);
-  const tp = tendencia(p, 'peso_kg', f), tc = tendencia(c, 'cintura_cm', f);
-  const tabla = (l, campo, u) => l.length ? `<details><summary>Ver registros</summary><table class="tabla"><tbody>${[...l].reverse().map(m => `<tr><td>${m.fecha}</td><td>${num(m[campo])} ${u}</td><td><button class="btn peq sec" data-a="borrarMedida" data-x="${m.fecha}:${campo}">Borrar</button></td></tr>`).join('')}</tbody></table></details>` : '';
-  return `<section class="card"><div class="fila"><h2>Peso</h2><span class="m">${p.length ? num(p[p.length - 1].peso_kg) + ' kg' : '—'}</span></div>${graficoPeso(p, 'peso_kg', metaP, 'kg')}
-    <p>Tendencia: <b>${tp == null ? '—' : (tp > 0 ? '+' : '') + num(tp) + ' kg en 4 semanas'}</b></p><p class="m">Lee la línea, no el punto: con un pesaje por semana hay ruido. 5 kg en el año son unos 0,4 kg cada 4 semanas.</p>
-    <div class="fila"><span>Meta de peso</span><span class="stepper peq"><button class="btn sec peq" data-a="metaPeso" data-x="-0.5">−</button> ${metaP == null ? '—' : num(metaP)} <button class="btn sec peq" data-a="metaPeso" data-x="0.5">+</button></span></div>${tabla(p, 'peso_kg', 'kg')}</section>
-    ${tarjetaMedida('peso', 'Registrar peso', 'Lunes al despertar, antes de desayunar.')}
-    <section class="card"><div class="fila"><h2>Cintura</h2><span class="m">${c.length ? num(c[c.length - 1].cintura_cm) + ' cm' : '—'}</span></div>${graficoPeso(c, 'cintura_cm', S.config.metas.cintura, 'cm')}
-    <p>Tendencia: <b>${tc == null ? '—' : (tc > 0 ? '+' : '') + num(tc) + ' cm en 4 semanas'}</b></p><p class="m">Semanas 1, 5, 9 y 13. Sin meta por defecto.</p>
-    <div class="fila"><span>Meta de cintura</span><span class="stepper peq"><button class="btn sec peq" data-a="metaCintura" data-x="-1">−</button> ${S.config.metas.cintura == null ? '—' : num(S.config.metas.cintura)} <button class="btn sec peq" data-a="metaCintura" data-x="1">+</button></span></div>${tabla(c, 'cintura_cm', 'cm')}</section>
-    ${tarjetaMedida('cintura', 'Registrar cintura', 'Punto medio entre la última costilla y la cresta de la cadera, al final de una espiración normal.')}`;
+  return bloque('peso', 'Peso', 'kg', p, 'peso_kg', metaP, 'metaPeso', [[-0.5, '−0,5'], [0.5, '+0,5']], 'Mira la línea, no el punto: un solo pesaje varía mucho. 5 kg en el año son unos 0,4 kg cada 4 semanas.', 'Lunes al despertar, antes de desayunar.')
+    + bloque('cintura', 'Cintura', 'cm', c, 'cintura_cm', S.config.metas.cintura, 'metaCintura', [[-1, '−1'], [1, '+1']], 'Mide en las semanas 1, 5, 9 y 13.', 'Al soltar el aire, a media altura entre la última costilla y la cadera.');
 }
-function pLogros(f) {
-  const j = jefe(S, f.slice(0, 7)), L = S.juego.logros;
-  const disp = S.juego.recompensas.filter(r => !r.entregada_en);
-  return `<section class="card"><div class="fila"><h2>Jefe de ${['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][+f.slice(5, 7) - 1]}</h2><span class="m">${j.dias} de ${j.meta}</span></div>${barra(j.dias / j.meta, j.vencido ? 'ok' : 'naranja')}
-    <p class="m">Jefes vencidos: ${S.juego.jefes_vencidos.map(x => x.mes).join(', ') || 'ninguno aún'}.</p></section>
-   <section class="card"><h2>Logros</h2><ul class="logros">${LOGROS.map(([id, n, c]) => { const l = L.find(x => x.id === id); return `<li class="${l ? 'ok' : ''}"><span class="medalla">${l ? '★' : ''}</span><span><b>${n}</b><small>${l ? 'Ganado el ' + fmtFecha(l.fecha) : c}</small></span></li>`; }).join('')}</ul></section>
-   <section class="card"><div class="fila"><h2>Recompensas</h2><span class="m">${disp.length} disponibles</span></div><p class="m">Guardadas: ${disp.length} (USD ${20 * disp.length} a ${25 * disp.length}). Se canjean en ⚙.</p></section>`;
+const GRUPOS_NIVEL = [['Piernas y glúteos', ['PIERNAS', 'CADERA', 'PUENTE', 'LATERAL', 'PANTORRILLAS']], ['Brazos y espalda', ['EMPUJE', 'TIRAR']], ['Abdomen y tronco', ['PLANCHA', 'BIRDDOG', 'DEADBUG']], ['Cardio', ['CARDIO', 'NATACION']]];
+function pNiveles(f) {
+  const ensayo = f < INICIO, w = ensayo ? 0 : semanaDe(f), pos = ensayo ? 0 : (w - 1) % 5 + 1, examenW = ensayo ? 5 : Math.ceil(w / 5) * 5;
+  const ex = !ensayo && esSemanaExamen(w);
+  const info = Object.fromEntries(Object.keys(PATRONES).map(k => [k, PATRONES[k].sinExamen || ensayo ? null : habilitacion(S, k, ex ? w : examenW)]));
+  const listos = ex ? Object.values(info).filter(a => a && a.ok && !a.yaHecho).length : 0;
+  const ahora = ensayo ? `Empiezas el 4 de enero. Tu primer examen es la semana del ${cortaF(lunesDeSemana(5))}.` : ex ? (listos ? `Esta es la semana de examen: tienes ${listos} ${listos === 1 ? 'ejercicio listo' : 'ejercicios listos'}.` : 'Esta es la semana de examen. No te queda ninguno por rendir.') : `Vas en la semana ${pos} de 5. El próximo examen es la semana del ${cortaF(lunesDeSemana(examenW))}.`;
+  let o = `<section class="card guia"><h2>Para qué sirven</h2><p>Cada ejercicio tiene versiones, de fácil a difícil. Cuando una ya te sale cómoda, pasas a la siguiente. Así el músculo sigue trabajando y no te saltas pasos.</p>
+    <div class="ejemplo" aria-label="Ejemplo con la flexión">${['Pared', 'Mesa', 'Silla baja', 'Piso'].map((t, i) => `<span class="${i === 1 ? 'yo' : ''}" style="--alto:${28 + i * 18}px"><i></i>${t}</span>`).join('')}</div><p class="m">Ejemplo: la flexión. Empiezas en la mesa y vas bajando el apoyo.</p>
+    <h2 class="sep">Cómo se sube</h2><div class="bloque">${[1, 2, 3, 4, 5].map(k => `<span class="${k === 5 ? 'ex' : ''} ${k === pos ? 'ya' : ''}">${k === 5 ? 'Examen' : `Sem. ${k}`}</span>`).join('')}</div>
+    <ol class="pasos"><li><b>Entrena 4 semanas</b> en tu nivel. La app ya sabe cuál te toca.</li><li><b>Al registrar</b>, marca los ejercicios en los que llegaste a 12 repeticiones sin sufrir.</li><li><b>En la semana 5</b> pruebas una serie de la versión siguiente. Con 8 repeticiones bien hechas (20 s en la plancha), subes. Si no, sigues igual y pruebas en 5 semanas.</li></ol>
+    <p class="ahora"><b>${ahora}</b></p>${ex && listos ? '<button class="btn ancho naranja" data-a="examen">Hacer el examen</button>' : ''}</section>`;
+  const fila = k => {
+    const P = PATRONES[k], n = nivelDe(S, k), a = info[k], tope = n >= P.niveles.length, ult = S.examenes.filter(e => e.patron === k).pop();
+    const nv = ([t, d]) => `${esc(t)}${d ? ', ' + esc(d).toLowerCase() : ''}`;
+    const estado = tope ? etiqueta('fz', 'Último nivel') : P.sinExamen ? etiqueta('gr', 'Sin examen') : a && a.yaHecho ? etiqueta('gr', 'Examen hecho') : ex && a && a.ok ? etiqueta('na', 'Rinde el examen') : a && a.ok ? etiqueta('fz', 'Listo') : etiqueta('gr', `Nivel ${n} de ${P.niveles.length}`);
+    const req = (ok, t, s) => `<li class="${ok ? 'si' : ''}"><i>${ok ? '✓' : ''}</i><span>${t}<br><small>${s}</small></span></li>`;
+    const plancha = P.ej === 'E06';
+    return `<details class="card nivel"><summary><span class="fila"><b>${esc(EJ[P.ej].nombre)}</b>${estado}</span><span>Ahora: <b>${nv(P.niveles[n - 1])}</b>${tope ? '' : `<br><small>Después: ${nv(P.niveles[n])}</small>`}</span></summary>
+      <div class="fila-fig mini">${P.niveles.map((l, i) => `<figure class="${i + 1 === n ? 'aqui' : i === n && !P.sinExamen ? 'prox' : ''}">${(DIB_NIVEL[k] || [])[i] || ''}<figcaption><b>${i + 1}. ${esc(l[0])}</b>${i + 1 === n ? 'Estás aquí' : i === n ? 'Sigue' : i + 1 < n ? 'Más fácil' : ''}</figcaption></figure>`).join('')}</div>
+      ${tope ? '' : P.sinExamen ? '<p class="m">Este todavía no tiene examen en la app. Sube el tiempo poco a poco con el plan.</p>' : !a ? '' : a.yaHecho ? '<p class="m">Ya rendiste el examen de este bloque.</p>' : `<h3>${a.ok ? 'Cumples todo para el examen' : 'Qué te falta para el examen'}</h3><ul class="req">${req(a.cumplidas >= 3, 'Cumplir 3 de las 4 semanas', `Llevas ${Math.min(4, a.cumplidas)}`)}${req(a.llego12, plancha ? 'Aguantar 40 s sin sufrir' : 'Llegar a 12 repeticiones sin sufrir', 'Se marca al registrar la sesión, con esfuerzo 7 o menos')}${req(a.sinDolor, 'Entrenarlo sin dolor', estaPausado(S, P.ej) ? 'Está en pausa: reactívalo en su ficha' : a.sinDolor ? 'Sin dolor registrado' : 'Registraste dolor en este bloque')}</ul>`}
+      ${ult ? `<p class="m">Último examen, ${fmtFecha(ult.fecha)}: ${{ sube: 'subiste', casi: 'casi', se_queda: 'te quedaste en tu nivel' }[ult.resultado]}.</p>` : ''}
+      <div class="dos"><button class="btn sec" data-a="verEj" data-x="${P.ej}">Cómo se hace</button>${n > 1 && S.niveles[k] ? `<button class="btn sec" data-a="bajarNivel" data-x="${k}">Bajar un nivel</button>` : '<span></span>'}</div></details>`;
+  };
+  return o + titulo('Tus ejercicios', 'toca uno para ver más') + GRUPOS_NIVEL.map(([t, ks]) => `<h3>${t}</h3>${ks.filter(k => PATRONES[k]).map(fila).join('')}`).join('');
+}
+function pPremios(f) {
+  const j = jefe(S, f.slice(0, 7)), L = S.juego.logros, R = S.juego.recompensas, disp = R.filter(r => !r.entregada_en);
+  const mes = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][+f.slice(5, 7) - 1];
+  let o = f >= INICIO ? `<section class="card">${titulo(`Jefe de ${mes}`, `${j.dias} de ${j.meta} días`)}${barra(j.dias / j.meta, j.vencido ? 'ok' : 'naranja')}<p class="m">${j.vencido ? 'Vencido: ganaste el detalle del mes.' : 'Días activos en el mes. La barra solo sube.'} Jefes vencidos: ${S.juego.jefes_vencidos.length}.</p></section>` : '';
+  o += `<section class="card">${titulo('Recompensas', `Guardadas: ${disp.length}`)}<p class="m">Jefe del mes: cocina, pastelería o juego de mesa. Temporada y 90 días: equipo. 180 días: un curso. Tope USD 20 a 25 cada una; puedes juntarlas.</p>${disp.length ? `<p><b>Disponible: USD ${20 * disp.length} a ${25 * disp.length}</b></p>` : ''}
+    ${R.map(r => `<div class="premio"><div class="fila"><span><b>${{ detalle: 'Detalle del mes', equipo: 'Equipo', curso: 'Curso' }[r.categoria] || 'Recompensa'}</b><br><small>Ganada: ${fmtFecha(r.disponible_en)}</small></span>${r.entregada_en ? etiqueta('gr', 'Entregada') : `<button class="btn sec peq" data-a="entregar" data-x="${r.id}">Ya la tengo</button>`}</div>
+      ${r.entregada_en ? `<div>${esc(r.nombre)}</div>` : `<input class="nombre-premio" data-premio="${r.id}" value="${esc(r.nombre_elegido || '')}" placeholder="¿Qué vas a elegir?" aria-label="Qué vas a elegir" maxlength="60">`}</div>`).join('') || '<p class="m">Aún no hay ninguna.</p>'}
+    ${RECOMPENSAS_FIJAS.filter(r => !R.some(x => x.id === r.id)).map(r => `<div class="premio bloq"><div class="fila"><span>🔒 ${esc(r.nombre)}</span><small>${LOGROS.find(l => l[0] === r.disparador)[1]}</small></div></div>`).join('')}</section>`;
+  o += titulo('Logros', `${L.length} de ${LOGROS.length}`) + LOGROS.map(([id, n, c]) => { const l = L.find(x => x.id === id); return `<div class="card logro ${l ? 'ok' : ''}"><div class="fila"><div><b>${l ? '★' : '☆'} ${n}</b><div class="m">${c}</div></div>${l ? etiqueta('fz', fmtFecha(l.fecha)) : etiqueta('gr', 'Por lograr')}</div></div>`; }).join('');
+  return o;
 }
 
 // ============ BIBLIOTECA ============
+const GRUPOS_BIB = [
+  ['pi', 'Piernas y glúteos', ['E01', 'E03', 'E07', 'E08', 'E10']],
+  ['br', 'Brazos y espalda', ['E02', 'E04']],
+  ['ab', 'Abdomen y tronco', ['E05', 'E06', 'E09']],
+  ['mv', 'Espalda y movilidad', ['E11', 'E12', 'E13', 'E14', 'E15', 'E16']],
+  ['cd', 'Cardio', ['E19', 'E20']],
+  ['gr', 'Calentamiento', ['E17', 'E18']],
+];
+const COLOR_RUT = { verde: 'fz', naranja: 'cd', morado: 'mv', gris: 'gr' };
+let filtroBib = '';
 function vBiblioteca() {
-  let html = cabecera('Biblioteca', '') + tabs('biblioteca', [['ejercicios', 'Ejercicios'], ['rutinas', 'Rutinas'], ['guia', 'Guía']]);
-  if (sub.biblioteca === 'ejercicios') html += GRUPOS.map(([g, n, c]) => `<section class="card"><h2><span class="tag ${c}">${n}</span></h2><div class="grid-ej">${EJERCICIOS.filter(e => e.grupo === g).map(e => `<button class="fig" data-a="verEj" data-x="${e.id}">${dibujo(e.id, e.patron && nivelDe(S, e.patron))}<b>${esc(e.nombre)}</b><small>${e.id}${e.patron ? ' · nivel ' + nivelDe(S, e.patron) : ''}${estaPausado(S, e.id) ? ' · <span class="naranja-t">en pausa</span>' : ''}</small></button>`).join('')}</div></section>`).join('');
-  else if (sub.biblioteca === 'rutinas') html += Object.entries(RUTINAS).map(([id, r]) => `<section class="card borde-${r.color}"><div class="fila"><h2>${id} · ${esc(r.nombre)}</h2><span class="m">${r.min} min</span></div><p>${esc(r.que)}</p><p class="m">${esc(r.porque)}</p>
-     ${r.ejercicios ? `<p class="m">${r.ejercicios.map(e => EJ[e].nombre).join(' · ')}</p>` : ''}<button class="btn sec ancho" data-a="empezar" data-x="${id}:${id === 'R02' || id === 'R03' ? MIN_FUERZA[dosis(S, hoy()).idx - 1] : r.min}">▶ Empezar</button></section>`).join('');
-  else html += `<section class="card"><h2>Escala de esfuerzo</h2><div class="escala"><i></i></div><div class="escala-t"><span>1 casi nada</span><span>5 puedo hablar</span><span>7 me quedan unas 3</span><span>10 ni una más</span></div>
+  let html = cabecera('Biblioteca', 'Referencia', 'Cómo se hace cada cosa. El color dice de qué es.') + tabs('biblioteca', [['ejercicios', 'Ejercicios'], ['rutinas', 'Rutinas'], ['guia', 'Guía']]);
+  if (sub.biblioteca === 'ejercicios') {
+    html += `<div class="chips filtro"><button class="chip ${!filtroBib ? 'on' : ''}" data-a="filtroBib" data-x="">Todo</button>${GRUPOS_BIB.map(([c, n]) => `<button class="chip etq ${c} ${filtroBib === c ? 'on' : ''}" data-a="filtroBib" data-x="${c}">${n}</button>`).join('')}</div>`;
+    html += GRUPOS_BIB.filter(g => !filtroBib || g[0] === filtroBib).map(([c, n, ids]) => `${titulo(n, ids.length)}<ul class="lista">${ids.map(id => { const e = EJ[id]; const nv = e.patron ? nivelDe(S, e.patron) : 0; return `<li><button class="dia ${c}" data-a="verEj" data-x="${id}"><span class="mini">${dibujo(id, nv)}</span><span class="txt"><b>${esc(e.nombre)}</b><small>${esc(e.musculo)}${nv ? ` · nivel ${nv}` : ''}</small></span>${estaPausado(S, id) ? etiqueta('na', 'En pausa') : '<span class="flecha">›</span>'}</button></li>`; }).join('')}</ul>`).join('');
+  } else if (sub.biblioteca === 'rutinas') {
+    html += `<ul class="lista">${Object.entries(RUTINAS).map(([id, r]) => `<li><button class="dia ${COLOR_TIPO[r.tipo] || 'gr'}" data-a="verRutina" data-x="${id}"><span class="txt"><b>${esc(r.nombre)}</b><small>${r.min} min · ${esc(r.que)}</small></span><span class="flecha">›</span></button></li>`).join('')}</ul>`;
+  } else html += guia();
+  return html;
+}
+function guia() {
+  return `<section class="card"><h2>Escala de esfuerzo</h2><div class="escala"><i></i></div><div class="escala-t"><span>1 casi nada</span><span>5 puedo hablar</span><span>7 me quedan unas 3</span><span>10 ni una más</span></div>
      <p class="m">Fuerza: 6 a 7. Cardio: 4 a 6, se puede hablar en frases. "Sin sufrir" = 7 o menos.</p></section>
     <section class="card"><h2>Examen de nivel</h2><div class="tl">${[1, 2, 3, 4].map(n => `<i class="verde">${n}</i>`).join('')}<i class="naranja ancha">5</i>${[6, 7, 8, 9].map(n => `<i class="morado">${n}</i>`).join('')}</div>
      <p>Cada 4 semanas pruebas el <b>siguiente nivel</b> de cada ejercicio: una sola serie, cuentas repeticiones limpias y paras al llegar a 8.</p>
@@ -329,31 +404,38 @@ function vBiblioteca() {
      <p class="m">8 limpias: sube. 5 a 7: casi, otro bloque. 0 a 4 o con dolor: se queda. Los cortes son criterio propio, no de una guía.</p></section>
     <section class="card"><h2>Dolor</h2><p>Si un ejercicio provoca o aumenta dolor de rodilla o espalda, se detiene, se anota y la app lo pausa. Si persiste, revísalo con un fisioterapeuta o médico.</p><p class="m">La app no da consejo médico.</p></section>
     <section class="card"><h2>Fuentes</h2><ul class="fuentes">${FUENTES.map(([t, u]) => `<li><a href="${u}" target="_blank" rel="noopener">${esc(t)}</a></li>`).join('')}</ul></section>`;
-  return html;
 }
 function fichaEj(id) {
   const e = EJ[id], P = e.patron && PATRONES[e.patron], n = P && nivelDe(S, e.patron);
-  const extra = DIB_EJ[id] || {};
-  let html = `<p class="m">${id} · ${esc(e.musculo)}</p><h2>${esc(e.nombre)}</h2><div class="fig grande">${dibujo(id, n)}</div>
-    ${P ? `<p><span class="tag">${esc(nivelTxt(id))}</span></p>` : ''}
-    <p><b>Para qué:</b> ${esc(e.para)}.</p>${extra.porque ? `<p><b>Por qué:</b> ${esc(extra.porque.replace('En Quito se mide', 'Con calor se mide'))}</p>` : ''}
-    <p><b>Cómo:</b> ${esc(e.como)}</p><p><b>Evita:</b> ${esc(e.error)}.</p>
-    <p class="m"><b>Más fácil:</b> ${esc(e.facil)} · <b>Más difícil:</b> ${esc(e.dificil)}${extra.alternativa ? ` · <b>Si no te gusta:</b> ${esc(extra.alternativa)}` : ''}</p>`;
-  if (e.pasos) html += `<h3>Paso a paso</h3><div class="fila-fig">${(DIB_PASOS[id] || []).map(p => `<figure>${p.svg}<figcaption><b>${esc(p.titulo)}</b> ${esc(p.detalle)}</figcaption></figure>`).join('')}</div><ol>${e.pasos.map(p => `<li>${esc(p)}</li>`).join('')}</ol><p class="aviso-v"><b>Ojo:</b> ${esc(e.ojo)}</p>`;
+  const extra = DIB_EJ[id] || {}, g = GRUPOS_BIB.find(x => x[2].includes(id));
+  let html = `<p class="mono">${esc(g ? g[1] : '')}</p><h2 class="titulo-ficha">${esc(e.nombre)}</h2><p class="m">${esc(e.musculo)} · ${esc(e.para)}</p>`;
+  if (estaPausado(S, id)) html += `<div class="card aviso-v naranja"><b>En pausa por dolor</b> desde el ${fmtFecha(S.pausados.find(p => p.ejercicio_id === id).desde)}. Se salta en las rutinas. Si persiste, revísalo con un fisioterapeuta o médico.<button class="btn sec ancho" data-a="reactivar" data-x="${id}">Ya no me duele: reactivar</button></div>`;
+  const figs = DIB_PASOS[id] || [];
+  html += figs.length ? `<div class="fila-fig">${figs.map(p => `<figure>${p.svg}<figcaption><b>${esc(p.titulo)}</b>${esc(p.detalle)}</figcaption></figure>`).join('')}</div>` : `<div class="fig grande">${dibujo(id, n)}</div>`;
+  if (P) html += `<p><span class="tag">${esc(nivelTxt(id))}</span></p>`;
+  html += `<section class="card explica"><h3>Cómo se hace</h3>${e.pasos ? `<ol class="pasos">${e.pasos.map(p => `<li>${esc(p)}</li>`).join('')}</ol>` : `<p>${esc(e.como)}</p>`}
+    ${extra.porque ? `<h3>Por qué está en tu plan</h3><p>${esc(extra.porque.replace('En Quito se mide', 'Con calor se mide'))}</p>` : ''}</section>
+    <div class="card aviso-v naranja"><b>Error común:</b> ${esc(e.error)}.${e.ojo ? `<br>${esc(e.ojo)}` : ''}</div>
+    <section class="card"><h3>Ajusta la dificultad</h3><p><b>Más fácil:</b> ${esc(e.facil)}<br><b>Más difícil:</b> ${esc(e.dificil)}${extra.alternativa ? `<br><b>Si no te gusta:</b> ${esc(extra.alternativa)}` : ''}</p></section>`;
   if (P) {
-    const figs = DIB_NIVEL[e.patron] || [];
-    html += `<h3>Escalera de niveles</h3><div class="fila-fig">${P.niveles.map(([t, d], i) => `<figure class="${i + 1 === n ? 'aqui' : i + 1 === n + 1 && !P.sinExamen ? 'prox' : ''}">${figs[i] || ''}<figcaption><b>${i + 1}. ${esc(t)}</b> ${esc(d)}${i + 1 === n ? '<br><span class="tag">Tu nivel</span>' : ''}${i + 1 === n + 1 && !P.sinExamen ? '<br><span class="tag contorno">El examen prueba este</span>' : ''}</figcaption></figure>`).join('')}</div>
+    const dn = DIB_NIVEL[e.patron] || [];
+    html += `<h3>Escalera de niveles</h3><div class="fila-fig">${P.niveles.map(([t, d], i) => `<figure class="${i + 1 === n ? 'aqui' : i + 1 === n + 1 && !P.sinExamen ? 'prox' : ''}">${dn[i] || ''}<figcaption><b>${i + 1}. ${esc(t)}</b>${esc(d)}${i + 1 === n ? '<br><span class="tag">Tu nivel</span>' : ''}${i + 1 === n + 1 && !P.sinExamen ? '<br><span class="tag contorno">Siguiente: el examen prueba este</span>' : ''}</figcaption></figure>`).join('')}</div>
       <p class="m">Pasa el examen si: ${esc(P.pasa)}.</p>`;
   }
-  if (estaPausado(S, id)) html += `<p class="aviso-v naranja">En pausa por dolor desde el ${fmtFecha(S.pausados.find(p => p.ejercicio_id === id).desde)}. Se salta en las rutinas.</p><button class="btn ancho" data-a="reactivar" data-x="${id}">Reactivar</button>`;
   return html;
 }
+function fichaRutina(id) {
+  const r = RUTINAS[id], min = id === 'R02' || id === 'R03' ? MIN_FUERZA[dosis(S, hoy()).idx - 1] : r.min;
+  return `<p class="mono">Rutina</p><h2 class="titulo-ficha">${esc(r.nombre)}</h2><p class="m">${min} min · ${esc(r.que)}</p>${EQUIPO_RUT[id] ? `<p>Ten a mano: ${esc(EQUIPO_RUT[id])}.</p>` : ''}<p class="m">${esc(r.porque)}</p>
+    ${id === 'R00' ? '' : `<button class="btn grande" data-a="empezar" data-x="${id}:${min}">▶ Empezar</button><button class="btn sec ancho" data-a="registrar" data-x="${id}:${min}">Ya la hice</button>`}
+    ${r.ejercicios ? `<h3>Ejercicios</h3><ul class="lista">${r.ejercicios.map(e => { const x = EJ[e]; const nv = x.patron ? nivelDe(S, x.patron) : 0; return `<li><button class="dia ${(GRUPOS_BIB.find(g => g[2].includes(e)) || ['gr'])[0]}" data-a="verEj" data-x="${e}"><span class="mini">${dibujo(e, nv)}</span><span class="txt"><b>${esc(x.nombre)}</b>${nv ? `<small>${esc(nivelTxt(e))}</small>` : ''}</span><span class="flecha">›</span></button></li>`; }).join('')}</ul>` : ''}`;
+}
+const EQUIPO_RUT = { R01: 'silla y mesa firmes', R02: 'silla, mesa y mochila con libros', R03: 'mesa, pared y mochila con libros', R04: 'cojín, toalla y ropa cómoda', R05: 'agua y protector solar si pasas de las 8:00', R06: 'agua y protector: póntelo otra vez al salir', R07: 'mesa, pared, mochila y agua' };
 
 // ============ AJUSTES ============
 function vAjustes() {
   const c = S.config, disp = S.juego.recompensas.filter(r => !r.entregada_en);
   const anterior = (() => { try { const d = JSON.parse(localStorage.getItem(CLAVE_ANTERIOR)); return d && d.sesiones ? d : null; } catch { return null; } })();
-  const sel = new Set(selRecompensas);
   return cabecera('Ajustes', 'Datos, plan y recompensas') + `
   <section class="card"><h2>Respaldo</h2><p class="m">Tus datos viven solo en este celular. ${S.respaldo.ultimo ? 'Último respaldo: ' + fmtFecha(S.respaldo.ultimo.slice(0, 10)) + '.' : 'Aún no hay respaldo.'} Guárdalo en Drive.</p>
    <button class="btn ancho" data-a="exportarJSON">Exportar respaldo (JSON)</button>
@@ -364,10 +446,7 @@ function vAjustes() {
    <button class="btn sec peq" data-a="planDefecto">Volver al plan aprobado</button></section>
   <section class="card"><h2>Fin de clases de gastronomía</h2><p class="m">Desde esa fecha, lunes y martes pasan de noche tarde a noche 21:00.</p><input type="date" id="finClases" value="${c.fin_clases || ''}"></section>
   <section class="card"><div class="fila"><h2>Meta de proteína por toma</h2><span class="stepper peq"><button class="btn sec peq" data-a="metaProt" data-x="-1">−</button> ${metasProteina(S, hoy()).toma} g <button class="btn sec peq" data-a="metaProt" data-x="1">+</button></span></div><p class="m">${c.meta_proteina_g ? 'Fijada a mano. <a href="#" data-a="metaProt" data-x="auto">Volver a la automática</a>' : 'Automática: 0,4 g por kg de tu peso de la semana, entre 20 y 40 g.'}</p></section>
-  <section class="card"><h2>Recompensas</h2><p class="m">Guardadas: ${disp.length} (USD ${20 * disp.length} a ${25 * disp.length}). Puedes juntarlas para algo más grande.</p>
-   <ul class="lista-sel">${RECOMPENSAS_FIJAS.filter(r => !S.juego.recompensas.some(x => x.id === r.id)).map(r => `<li class="bloq"><span>🔒 ${esc(r.nombre)}</span><span class="m">${LOGROS.find(l => l[0] === r.disparador)[1]}</span></li>`).join('')}
-   ${S.juego.recompensas.map(r => `<li ${r.entregada_en ? 'class="bloq"' : `data-a="selRecompensa" data-x="${r.id}"`}><span>${r.entregada_en ? '✓' : sel.has(r.id) ? '☑' : '☐'} ${esc(r.nombre)}</span><span class="m">${r.entregada_en ? 'Entregada' : 'Disponible'} <button class="btn peq sec" data-a="nombreRecompensa" data-x="${r.id}">Nombre</button></span></li>`).join('')}</ul>
-   ${disp.length ? `<button class="btn ancho" data-a="canjear">Canjear las marcadas</button>` : ''}</section>
+  <section class="card"><h2>Recompensas</h2><p class="m">Ahora están en Progreso → Premios: ahí escribes qué vas a elegir y marcas cuando ya la tienes.</p><button class="btn sec ancho" data-a="irPremios">Ver premios</button></section>
   <section class="card"><h2>Ejercicios en pausa</h2>${S.pausados.length ? S.pausados.map(p => `<div class="fila"><span>${esc(EJ[p.ejercicio_id].nombre)} <small class="m">desde ${fmtFecha(p.desde)}</small></span><button class="btn peq" data-a="reactivar" data-x="${p.ejercicio_id}">Reactivar</button></div>`).join('') : '<p class="m">Ninguno.</p>'}</section>
   <section class="card"><h2>Sonido y vibración</h2>${casillaAj('sonido', c.sonido, 'Pitidos del temporizador')}${casillaAj('vibracion', c.vibracion, 'Vibración')}${casillaAj('jiujitsu', S.juego.jiujitsu_activo, 'Jiu-jitsu (apagado en la temporada 1)')}</section>
   <section class="card"><h2>Alarmas del reloj</h2><p class="m">La app no manda avisos. Crea estas alarmas en el reloj de Android (máximo 6):</p><table class="tabla"><tbody>${ALARMAS.map(a => `<tr><td><b>${a[0]}</b></td><td>${a[1]}</td><td class="m">${a[2]}</td></tr>`).join('')}</tbody></table></section>
@@ -375,7 +454,6 @@ function vAjustes() {
   <p class="m centro">Entreno ${VERSION_APP}</p>`;
 }
 function casillaAj(k, on, t) { return `<button class="chk ${on ? 'on' : ''}" role="checkbox" aria-checked="${!!on}" data-a="ajuste" data-x="${k}"><span class="caja">${on ? '✓' : ''}</span><span>${t}</span></button>`; }
-let selRecompensas = [];
 
 // ============ Hojas ============
 function hoja(html) {
@@ -478,7 +556,8 @@ function pintarPaso() {
       <h2>${esc(e.nombre)}</h2>${e.patron ? `<p class="m">${esc(nivelTxt(p.ej))}</p>` : ''}
       <div class="fig pl-fig">${dibujo(p.ej, e.patron && nivelDe(S, e.patron))}</div>
       ${p.reps ? `<div class="pl-num">${p.reps}</div><p class="pl-uni">repeticiones${e.porLado ? ' por lado' : ''} · esfuerzo 6 a 7</p>` : `<div id="pl-num" class="pl-num">${mmss(P.rest)}</div><p class="pl-uni">${e.porLado && p.seg <= 60 ? 'cambia de lado a la mitad' : e.medida === 'minutos' ? 'esfuerzo 4 a 6, puedes hablar' : 'segundos'}</p>`}
-      <details class="pl-como"><summary>Cómo hacerlo</summary><p>${esc(e.como)}</p><p class="m"><b>Evita:</b> ${esc(e.error)}. <b>Más fácil:</b> ${esc(e.facil)}.</p></details>
+      <p class="pl-ojo"><b>Ojo:</b> ${esc(e.error.charAt(0).toLowerCase() + e.error.slice(1))}.</p>
+      <details class="pl-como"><summary>Cómo hacerlo</summary>${e.pasos ? `<ol class="pasos">${e.pasos.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : `<p>${esc(e.como)}</p>`}<p class="m"><b>Más fácil:</b> ${esc(e.facil)}. <b>Más difícil:</b> ${esc(e.dificil)}.</p>${e.ojo ? `<p class="m">${esc(e.ojo)}</p>` : ''}</details>
       <button class="btn grande" data-p="sig">${p.reps ? '✓ Hecho' : 'Siguiente'}</button>
       <div class="dos"><button class="btn sec" data-p="pausa">${P.pausado ? 'Reanudar' : 'Pausa'}</button><button class="btn sec naranja-t" data-p="duele">Me duele: parar este ejercicio</button></div>`;
   }
@@ -577,6 +656,10 @@ const ACC = {
   empezar: x => { const [r, m] = x.split(':'); empezar(r, m); },
   registrar: x => { const [r, m] = (x || '').split(':'); abrirRegistro({ rutina_id: r || null, minutos: m ? +m : null }); },
   verEj: id => hoja(fichaEj(id)),
+  verRutina: id => hoja(fichaRutina(id)),
+  filtroBib: c => { filtroBib = c; render(); },
+  bajarNivel: k => { const n = nivelDe(S, k); if (n > 1 && confirm(`¿Bajar ${PATRONES[k].nombre} al nivel ${n - 1}?`)) { S.niveles[k] = { nivel_actual: n - 1, desde: hoy(), bajado: true }; guardar(); render(); } },
+  entregar: id => { const r = S.juego.recompensas.find(x => x.id === id); const el = document.querySelector(`[data-premio="${id}"]`); const nombre = (el && el.value.trim()) || r.nombre_elegido; if (!confirm('¿Marcar esta recompensa como entregada?')) return; if (nombre) r.nombre = nombre; r.entregada_en = hoy(); guardar(); render(); },
   chip: (x, el) => {
     const [g, v] = x.split(':');
     if (g === 'fecha') R.fecha = v; else if (g === 'rutina') { R.rutina_id = v; R.ejercicios = null; } else if (g === 'minutos') R.minutos = +v; else if (g === 'esfuerzo') R.esfuerzo = +v;
@@ -621,9 +704,7 @@ const ACC = {
   reactivar: id => { S.pausados = S.pausados.filter(p => p.ejercicio_id !== id); guardar(); aviso('Reactivado.'); $('#hoja').hidden ? render() : cerrarHoja(); },
   exportarJSON: () => exportarJSON(), exportarCSV: k => exportarCSV(k),
   exportarAnterior: () => descargar(`entreno_app_anterior_${hoy()}.json`, localStorage.getItem(CLAVE_ANTERIOR), 'application/json'),
-  selRecompensa: id => { selRecompensas = selRecompensas.includes(id) ? selRecompensas.filter(x => x !== id) : [...selRecompensas, id]; render(); },
-  nombreRecompensa: id => { const r = S.juego.recompensas.find(x => x.id === id); const n = prompt('Nombre de la recompensa', r.nombre); if (n) { r.nombre = n.trim(); guardar(); render(); } },
-  canjear: () => { if (!selRecompensas.length) return aviso('Marca las que vas a usar.'); const n = selRecompensas.length; if (!confirm(`Canjear ${n} (USD ${20 * n} a ${25 * n})?`)) return; for (const r of S.juego.recompensas) if (selRecompensas.includes(r.id)) r.entregada_en = hoy(); selRecompensas = []; guardar(); render(); },
+  irPremios: () => { sub.progreso = 'premios'; ir('progreso'); },
   examen: () => abrirExamen(),
   exDolor: (k, el) => { EX.res[k] = { ...(EX.res[k] || {}), dolor: !(EX.res[k] || {}).dolor }; el.classList.toggle('on', EX.res[k].dolor); el.querySelector('.caja').textContent = EX.res[k].dolor ? '!' : ''; },
   guardarExamen: () => guardarExamen(),
@@ -642,6 +723,8 @@ if (borrarEnsayo(S, hoy())) setTimeout(() => aviso('Empieza la temporada: se bor
 sincronizarJuego(S, hoy()); guardar();
 navigator.storage?.persist?.().catch(() => { });
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => ir(b.dataset.v));
+document.addEventListener('input', e => { const id = e.target.dataset && e.target.dataset.premio; if (id) { const r = S.juego.recompensas.find(x => x.id === id); r.nombre_elegido = e.target.value.trim(); guardar(); } });
+document.addEventListener('click', e => { const c = e.target.closest && e.target.closest('#calred i[data-t]'); if (c) { $('#celda').textContent = c.dataset.t; document.querySelectorAll('#calred i.sel').forEach(x => x.classList.remove('sel')); c.classList.add('sel'); } });
 document.addEventListener('change', e => {
   if (e.target.id === 'importar' && e.target.files[0]) importar(e.target.files[0]);
   if (e.target.id === 'finClases') { S.config.fin_clases = e.target.value || null; guardar(); aviso('Guardado.'); }

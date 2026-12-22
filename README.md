@@ -1,6 +1,6 @@
 # Entreno
 
-App personal de ejercicio y comida (PWA instalable, funciona sin conexión). Versión 2.0, construida sobre el paquete de diseño APP-EJ (Entrenamiento, Juego, Alimentación, Estética, Biblioteca de ejercicios).
+App personal de ejercicio y comida (PWA instalable, funciona sin conexión). Versión 2.1: une la 2.0 (construida sobre el paquete APP-EJ) con lo mejor de "Mi entreno v2.1" (progreso, niveles, biblioteca agrupada). Acepta respaldos JSON de ambas.
 
 - Los datos viven solo en el teléfono (localStorage, clave `entrenoApp.v1`). Respaldo JSON y CSV para analizar desde ⚙ Ajustes.
 - Los datos de la versión 1 (clave `appEjercicio.v1`) no se tocan y se pueden exportar desde Ajustes.

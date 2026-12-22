@@ -1,6 +1,6 @@
 // Service worker: guarda la app al instalar y responde desde la caché (funciona sin conexión).
 // Para publicar una versión nueva: cambia VERSION, sube los archivos y toca "Actualizar" en la app.
-const VERSION = 'entreno-2.0.0';
+const VERSION = 'entreno-2.1.0';
 const ARCHIVOS = ['./', 'index.html', 'css/app.css', 'js/datos.js', 'js/reglas.js', 'js/app.js', 'data/dibujos.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(ARCHIVOS))));
